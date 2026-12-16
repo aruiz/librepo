@@ -105,6 +105,14 @@ typedef struct {
     GSList *lrmirrors; /*!<
         List of LrMirrors created from the handle internal mirrorlist
         (could be NULL) */
+    int max_parallel_connections; /*!<
+        Maximal number of parallel downloads of targets that use the handle. */
+    int max_mirrors_to_try; /*!<
+        Maximal number of mirrors to try. Number <= 0 means no limit. */
+    long allowed_mirror_failures; /*!<
+        See LRO_ALLOWEDMIRRORFAILURES */
+    long adaptivemirrorsorting; /*!<
+        See LRO_ADAPTIVEMIRRORSORTING */
 } LrHandleMirrors;
 
 typedef struct {
@@ -199,6 +207,9 @@ typedef struct {
         List of all available mirors (LrMirror *).
         This list is generated from LrHandle related to this target
         and is common for all targets that uses the handle. */
+    LrHandleMirrors *handle_mirrors; /*!<
+        Mirrors and download configuration of the handle associated with
+        this target. Shared by all targets that use the handle. */
     LrHandle *handle; /*!<
         LrHandle associated with this target */
     LrHeaderCbState headercb_state; /*!<
@@ -275,19 +286,20 @@ typedef struct {
  * +------------------------------+
  * | int max_parallel_connections |
  * | int max_connection_par_host  |
- * | int max_mirrors_to_try       |      +-------------------+
- * |                              |   /->|  LrHandleMirrors  |
- * |                              |  |   +-------------------+
- * | CURLM *multi_handle          |  |   | LrHandle *handle  |
- * |                              |  |   | GSList *lrmirrors --\
- * | GSList *handle_mirrors      ---/    +-------------------+ |
- * | GSList *targets             --\                           |
- * | GSList *running_transfers   ---\                          |
- * +------------------------------+  |                         |
- *                                   |                         |
- *   /------------------------------/                          |
- *  |                                                          |
- *  |                         /--------------------------------/
+ * | int max_mirrors_to_try       |      +------------------------------+
+ * |                              |   /->|        LrHandleMirrors       |
+ * |                              |  |   +------------------------------+
+ * | CURLM *multi_handle          |  |   | LrHandle *handle             |
+ * |                              |  |   | GSList *lrmirrors          ------\
+ * | GSList *handle_mirrors      ---/    | int max_parallel_connections |   |
+ * | GSList *targets             --\     | int max_mirrors_to_try       |   |
+ * | GSList *running_transfers   ---\    | long allowed_mirror_failures |   |
+ * +------------------------------+  |   | long adaptivemirrorsorting   |   |
+ *                                   |   +------------------------------+   |
+ *                                   |                                      |
+ *   /------------------------------/                                       |
+ *  |                                                                       |
+ *  |                         /---------------------------------------------/
  *  |                        \/
  *  |          +------------------------------------+
  *  |          |              LrMirror              |
@@ -458,6 +470,7 @@ lr_prepare_lrmirrors(GSList *list, LrTarget *target)
         if (handle_mirrors->handle == handle) {
             // List of LrMirrors for this handle is already created
             target->lrmirrors = handle_mirrors->lrmirrors;
+            target->handle_mirrors = handle_mirrors;
             return list;
         }
     }
@@ -488,10 +501,23 @@ lr_prepare_lrmirrors(GSList *list, LrTarget *target)
     }
 
     LrHandleMirrors *handle_mirrors = lr_malloc0(sizeof(*handle_mirrors));
-    handle_mirrors->handle = handle;
-    handle_mirrors->lrmirrors = lrmirrors;
+    // A NULL handle is allowed when a complete URL is passed via
+    // the relative_url param; such targets get the default option values.
+    *handle_mirrors = (LrHandleMirrors){
+        .handle                   = handle,
+        .lrmirrors                = lrmirrors,
+        .max_parallel_connections = handle ? handle->maxparalleldownloads
+                                           : LRO_MAXPARALLELDOWNLOADS_DEFAULT,
+        .max_mirrors_to_try       = handle ? handle->maxmirrortries
+                                           : LRO_MAXMIRRORTRIES_DEFAULT,
+        .allowed_mirror_failures  = handle ? handle->allowed_mirror_failures
+                                           : LRO_ALLOWEDMIRRORFAILURES_DEFAULT,
+        .adaptivemirrorsorting    = handle ? handle->adaptivemirrorsorting
+                                           : LRO_ADAPTIVEMIRRORSORTING_DEFAULT,
+    };
 
     target->lrmirrors = lrmirrors;
+    target->handle_mirrors = handle_mirrors;
     list = g_slist_append(list, handle_mirrors);
 
     return list;
